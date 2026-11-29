@@ -1,6 +1,6 @@
 name: Build images
 
-on: 
+on:
   push:
     branches: [main]
   workflow_dispatch:
@@ -14,12 +14,79 @@ jobs:
     uses: ./.github/workflows/define-test.yml
     secrets: inherit
 
-  build-push:
-    needs: [test]
+  meta:
+    runs-on: [self-hosted, linux]
+    outputs:
+      api_tags: ${{ steps.meta_api.outputs.tags }}
+      api_labels: ${{ steps.meta_api.outputs.labels }}
+      sqltool_tags: ${{ steps.meta_sqltool.outputs.tags }}
+      sqltool_labels: ${{ steps.meta_sqltool.outputs.labels }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: lowercase github.repository
+        run: echo "IMAGE_NAME=$(echo ${{github.repository}} | tr '[:upper:]' '[:lower:]')" >> ${GITHUB_ENV}
+      - name: Docker meta API
+        id: meta_api
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=dev
+          labels: |
+            org.opencontainers.image.authors=Ableytner
+      - name: Docker meta SqlTool
+        id: meta_sqltool
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ env.IMAGE_NAME }}-sqltool
+          tags: |
+            type=raw,value=dev
+          labels: |
+            org.opencontainers.image.authors=Ableytner
+
+  build-api:
+    needs: [test, meta]
     permissions:
       contents: read
       packages: write
-    uses: ./.github/workflows/define-build-push.yml
+    uses: Ableytner/shared-workflows/.github/workflows/build-push.yml@main
     with:
-      push_image: true
-    secrets: inherit
+      context: ./Solution
+      dockerfile: ./Solution/Source/AblApi.Api/Dockerfile
+      platforms: linux/amd64,linux/arm64
+      push: true
+      tags: ${{ needs.meta.outputs.api_tags }}
+      labels: ${{ needs.meta.outputs.api_labels }}
+
+  build-sqltool:
+    needs: [test, meta]
+    permissions:
+      contents: read
+      packages: write
+    uses: Ableytner/shared-workflows/.github/workflows/build-push.yml@main
+    with:
+      context: ./Solution
+      dockerfile: ./Solution/Tools/AblApi.SqlTool/Dockerfile
+      platforms: linux/amd64,linux/arm64
+      push: true
+      tags: ${{ needs.meta.outputs.sqltool_tags }}
+      labels: ${{ needs.meta.outputs.sqltool_labels }}
+      cachesuffix: dev-sqltool
+
+  deploy-api:
+    needs: [build-api]
+    uses: Ableytner/shared-workflows/.github/workflows/deploy.yml@main
+    with:
+      deploy_name: ablapi
+    secrets:
+      ABLAPI_USER_ID: ${{ secrets.ABLAPI_USER_ID }}
+      ABLAPI_TOKEN: ${{ secrets.ABLAPI_TOKEN }}
+
+  deploy-sqltool:
+    needs: [build-sqltool]
+    uses: Ableytner/shared-workflows/.github/workflows/deploy.yml@main
+    with:
+      deploy_name: ablapi-sqltool
+    secrets:
+      ABLAPI_USER_ID: ${{ secrets.ABLAPI_USER_ID }}
+      ABLAPI_TOKEN: ${{ secrets.ABLAPI_TOKEN }}
